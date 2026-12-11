@@ -1,65 +1,144 @@
-# free-bot
+# FreeBot
 
-Rails Engine для общения с `free-agent` через Ruby. Движок добавляет модели, генератор миграции и SSE-кодировщик. Веб-маршруты и представления принадлежат приложению.
-
-## Установка
-
-Для соседних репозиториев добавьте в Gemfile приложения:
+FreeBot is a Rails engine for building conversations backed by the [free-agent CLI](https://github.com/engeen/free-agent). It ties each conversation to one of your application's users, persists messages in Active Record, and resumes the agent's session on the next turn. Your application owns authentication, routes, controllers, and views. The engine exposes a Ruby API and a Server-Sent Events (SSE) encoder.
 
 ```ruby
-gem "free_bot", path: "../free-bot"
+chat = FreeBot.start!(user: current_user, title: "Release notes")
+reply = chat.ask!("Draft release notes from these changes: added CSV export and fixed login.")
+reply.content
 ```
+
+## Installation
+
+Use a Rails 8 application with Active Storage and an existing user model. Install the free-agent CLI on the machine running Rails and make its executable available on the application process's PATH, or configure its absolute path below.
+
+Add the engine to your Gemfile:
+
+```ruby
+gem "free_bot", git: "https://github.com/engeen/free-bot.git"
+```
+
+Run the installer from the host application:
 
 ```sh
 bundle install
 bin/rails generate free_bot:install --user-class=User
-bin/rails active_storage:install
 bin/rails db:migrate
+bin/rails free_bot:sandbox:build
 ```
 
-Генератор создаёт initializer и таблицы `free_bot_conversations`, `free_bot_messages`. К моменту миграции таблица выбранного класса пользователя должна существовать. Для нестандартного имени таблицы или UUID-ключа скорректируйте внешний ключ в сгенерированной миграции.
+If the application has not installed Active Storage yet, run `bin/rails active_storage:install` before migrating and configure its storage service. The FreeBot generator creates an initializer, migrations for conversations, messages, and API requests, and `docker/free_bot/Dockerfile`. For a UUID user key or a custom user table name, adjust the generated user reference before running the migrations.
 
-## Ruby API
+The build task uses Docker to build the default `free-bot-sandbox:local` image. With Bash enabled, commands run in a persistent session container with the working directory mounted at `/workspace`. Rails and provider requests run on the host. For a deployment without shell access, set `bot.allow_shell = false` and skip the image build.
+
+## Configuration
+
+Store provider credentials in the **host application's** encrypted Rails credentials. For example, add this entry with `bin/rails credentials:edit`:
+
+```yaml
+free_bot:
+  openai_api_key: your-api-key
+```
+
+Configure the engine in `config/initializers/free_bot.rb`. Pick a model available to your provider account.
 
 ```ruby
 FreeBot.configure do |bot|
   bot.user_class = "User"
-  bot.executable = "/absolute/path/to/free-agent/bin/free-agent"
-  bot.agent_config = { "provider" => "openai-responses", "model" => "gpt-6.1-sol", "api_base" => "https://api.openai.com/v1" }
-  bot.credential_resolver = ->(name, settings) { ChatProfile.credentials_for(name, settings) } # free-chat
-  bot.timeout = 180
-end
+  bot.executable = ENV.fetch("FREE_AGENT_EXECUTABLE", "free-agent")
+  bot.agent_config = {
+    "provider" => "openai-responses",
+    "api_base" => "https://api.openai.com/v1",
+    "model" => "gpt-6.1-sol"
+  }
 
-chat = FreeBot.start!(user: current_user)
-chat = FreeBot.for(current_user).find(chat.id)
-answer = chat.ask!("Помоги составить план") do |event, payload|
-  FreeBot::SSE.write(response.stream, event, payload)
+  bot.connections_resolver = lambda do
+    {
+      "default" => {
+        "provider" => "openai-responses",
+        "api_base" => "https://api.openai.com/v1",
+        "api_key" => Rails.application.credentials.free_bot.fetch(:openai_api_key)
+      }
+    }
+  end
 end
-answer.content
-chat.messages.pluck(:role, :content, :status)
 ```
 
-Блок опционален. `ask!` синхронно возвращает сохранённое сообщение ассистента. `progress` передаёт описание текущего шага в поле `text`, `delta` несёт очередную часть текста, `done` — полный ответ и ID сообщения. Ошибки процесса представлены классом `FreeBot::AgentError`, параллельная отправка в тот же диалог — `FreeBot::Busy`. Приложение само авторизует пользователя, выставляет заголовок `text/event-stream` и закрывает поток. Реализация контроллера есть в соседнем проекте free-chat.
+The runner resolves credentials at launch and passes them to the CLI process. For multiple providers, return additional named connections and set `bot.model_catalog_resolver` to a callable returning the profiles available to the agent's `ask_model` tool. Each profile identifies its `connection`, `provider`, `api_base`, and `model`. To choose the primary connection per conversation, pass `credential_profile:` and matching `settings:` to `FreeBot.start!`. Keep secrets in the resolver because conversation settings are persisted.
 
-CLI получает запрос через stdin (`--json -p -`), при следующих сообщениях получает `--resume ID`. Для веб-диалогов Bash по умолчанию включён в Docker; профиль может отключить его параметром `bash_enabled`. Подключение и ключ передаёт хост через `bot.credential_resolver`. Для дочернего CLI движок задаёт отдельные `HOME` и `FREE_AGENT_HOME` внутри каталога диалога. Состояние и блокировки лежат в `bot.data_root` (по умолчанию `storage/free_bot`), отдельный каталог на диалог. Все процессы приложения должны использовать одни БД и каталог состояния с поддержкой flock.
+## Conversations and attachments
 
-## Проверка
+Look up conversations through the authenticated user's scope in each request. The same conversation ID resumes the same CLI session.
+
+```ruby
+chat = FreeBot.for(current_user).find(params[:conversation_id])
+reply = chat.ask!("Summarize the attached documents.",
+  files: Array(params[:files]), images: Array(params[:images]))
+
+reply.content       # Assistant text
+reply.files         # Generated documents in Active Storage
+reply.images        # Generated images in Active Storage
+chat.messages       # Ordered user and assistant messages
+```
+
+Pass Rails uploaded files. Each message accepts up to five uploads in total, up to 5 MiB each. Images can be JPEG, PNG, WebP, or GIF. Documents can be PDF or UTF-8 TXT, Markdown, CSV, or JSON. Generated PNGs and supported text artifacts emitted by the CLI are attached to the assistant message.
+
+### Answering a question or steering a running turn
+
+If the agent needs a decision, `ask!` returns a persisted assistant message with status `awaiting_user`. Render its question and choices. When the user submits an answer, use the pending message ID:
+
+```ruby
+chat = FreeBot.for(current_user).find(params[:conversation_id])
+question = chat.messages.find(params[:question_id])
+# question.content and question.question_data["choices"] are available to the UI.
+reply = chat.ask!(params.require(:answer), answer_to: question.id)
+```
+
+A user can also clarify a task while the agent is working. From a separate request, call `chat.clarify!("Use the last 30 days", turn: turn_token)` with the token from the stream's `started` event. FreeBot queues the clarification for the running turn. Handle `FreeBot::Busy` if the turn has already closed or another request is trying to start a turn.
+
+## Streaming from a Rails controller
+
+The block passed to `ask!` receives events synchronously. For example, an application using Devise can expose a streaming action with its own nested route:
+
+```ruby
+# config/routes.rb
+resources :conversations, only: [] do
+  resources :replies, only: :create
+end
+
+# app/controllers/replies_controller.rb
+class RepliesController < ApplicationController
+  include ActionController::Live
+  before_action :authenticate_user!
+
+  def create
+    chat = FreeBot.for(current_user).find(params[:conversation_id])
+    prompt = params.require(:prompt)
+    response.headers["Content-Type"] = "text/event-stream"
+    response.headers["Cache-Control"] = "no-cache"
+    chat.ask!(prompt) do |event, payload|
+      FreeBot::SSE.write(response.stream, event, payload)
+    end
+  rescue FreeBot::Busy, FreeBot::AgentError => error
+    FreeBot::SSE.write(response.stream, :error, { text: error.message })
+  ensure
+    response.stream.close
+  end
+end
+```
+
+Read the POST response as an SSE stream. Use `started` for the turn token, `progress` for activity labels, and `delta` for text chunks. The terminal event is either `done` (final text and message ID) or `awaiting_user` (question, choices, and message ID). Clients can use the message ID to retrieve attachments through an authorized application route.
+
+## MCP, usage, and session storage
+
+- **User-scoped tools.** Set `bot.mcp_resolver` to a callable taking a conversation and returning a hash keyed by server name. Each entry contains `endpoint`, `bearer_token`, and `description`. The host can issue a fresh token for `conversation.user` each time the CLI starts.
+- **Usage and audit.** Inspect `reply.usage_by_model` for token counts, costs, and unknown-cost counts. Aggregate assistant messages when calculating conversation totals because both sides of a turn carry its usage. `reply.actions` records tool activity. Each entry in `reply.api_requests` represents one HTTP attempt and holds its endpoint, request, response, status, duration, and usage.
+- **Storage.** The engine records the CLI session ID in `chat.agent_session_id`. Each conversation has a private CLI home and working directory under `storage/free_bot/<conversation-token>/` by default. Set `bot.data_root` to override the root. Processes serving the same conversations need a shared database and persistent filesystem with working `flock` support.
+
+## Development
 
 ```sh
 bundle install
 bundle exec ruby -Ilib test/runner_test.rb
 gem build free_bot.gemspec
 ```
-
-При создании диалога можно передать `settings:` (параметры CLI) и `credential_profile:` (имя подключения). Приложение может задать `bot.credential_resolver` как callable с аргументами `profile, settings`, возвращающий hash с ключом `"api_key"` и опциональным `"login"`. В этом режиме задайте протокол `provider` и адрес `api_base` и храните секреты в credentials хоста. Пример реализации есть в free-chat.
-
-`chat.agent_session_id` сохраняется из события CLI и используется для продолжения диалога. `answer.api_requests` возвращает попытки HTTP с запросом, ответом, длительностью, статусом и расходом. `answer.actions` содержит наблюдаемые действия. `usage_by_model` на обеих репликах описывает расход одного хода. Для итога по диалогу суммируйте только сообщения ассистента. Журнал сохраняется при импорте. Повторный вызов `FreeBot::Runner.new(chat).import(answer)` обновляет существующие записи.
-
-
-Для передачи нескольких подключений задайте `bot.connections_resolver` и `bot.model_catalog_resolver`. Первый возвращает именованные протоколы, адреса и авторизации, второй — доступные модели со ссылками на подключения. Runner передаёт авторизации процессу CLI в памяти и обновляет каталог при каждом запуске. Рабочие настройки и метрики диалога хранят только имена подключений.
-
-Генератор установки добавляет `docker/free_bot/Dockerfile` в приложение. Команда `bin/rails free_bot:sandbox:build` собирает образ `free-bot-sandbox:local`; тег по умолчанию задаётся в `bot.docker_image`. Хост может запретить Bash глобально параметром `bot.allow_shell = false`. Профиль диалога может отключить Bash или выбрать другой Docker-образ.
-
-Метод `chat.ask!(text, images: uploads, files: documents)` принимает до пяти файлов суммарно, по 5 МБ каждый. Поддерживаются JPEG, PNG, WebP, GIF, PDF и текстовые документы. Полученные от CLI файлы прикрепляются к ответу ассистента. Они прикрепляются к сообщению пользователя через Active Storage. Настройте сервис Active Storage в приложении. Текст при наличии вложений можно оставить пустым. Для передачи изображений требуется CLI с поддержкой `--prompt-json`.
-
-При `ask_user` метод `ask!` возвращает сообщение со статусом `awaiting_user`. Вопрос и варианты лежат в `message.question_data`. Продолжить ту же сессию можно через `chat.ask!("Свой ответ", answer_to: message.id)`. Ход освобождает блокировку на время ожидания. Пока агент работает, `chat.clarify!("Уточнение", turn: turn_token)` ставит текст в очередь текущего хода. Токен приходит в событии `started`. После закрытия очереди метод поднимает `FreeBot::Busy`.
