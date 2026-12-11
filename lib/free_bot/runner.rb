@@ -2,6 +2,7 @@ require "fileutils"
 require "json"
 require "open3"
 require_relative "audit_import"
+require_relative "progress"
 require "timeout"
 
 module FreeBot
@@ -70,6 +71,9 @@ module FreeBot
             when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
             when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
             when "result" then result = event.fetch("text")
+            else
+              label = Progress.label(event["type"], event)
+              yield(:progress, { text: label }) if label && block_given?
             end
           end
           raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)

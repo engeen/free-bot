@@ -48,6 +48,20 @@ class RunnerTest < Minitest::Test
     assert_equal "event: delta\ndata: {\"text\":\"line\\nline\"}\n\n", io.string
   end
 
+  def test_streams_public_steps_without_tool_output
+    cli(<<~'CODE')
+      puts JSON.generate(type: "model_call", turn: 1)
+      puts JSON.generate(type: "tool_start", description: "Проверяю ленту", command: "private")
+      puts JSON.generate(type: "tool_end", result: "bash: blocked by hook: private")
+      puts JSON.generate(type: "tool_end", result: "private")
+      puts JSON.generate(type: "result", text: "done")
+    CODE
+    events = []
+    @runner.call("hello") { |kind, data| events << [kind, data] }
+    assert_equal ["Обращение к модели", "Проверяю ленту", "Вызов инструмента заблокирован", "Вызов инструмента завершён"]
+      .map { |text| [:progress, {text: text}] }, events
+  end
+
   def test_invalid_protocol_and_missing_result_release_lock
     ["puts 'not-json'", "exit 0", "exit 3"].each do |code|
       cli(code)
