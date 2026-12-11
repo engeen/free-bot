@@ -10,7 +10,7 @@ module FreeBot
     def initialize(conversation)
       @conversation = conversation
       root = FreeBot.config.data_root || Rails.root.join("storage/free_bot")
-      @directory = File.join(root.to_s, conversation.token)
+      @directory = File.expand_path(File.join(root.to_s, conversation.token))
     end
 
     def synchronize
@@ -39,19 +39,14 @@ module FreeBot
       end
       File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
       auth = File.join(home, "auth.json")
-      if !cfg.credential_resolver && cfg.credentials_file && File.file?(cfg.credentials_file)
-        FileUtils.copy_file(cfg.credentials_file, auth)
-        File.chmod(0o600, auth)
-      elsif File.exist?(auth)
-        File.unlink(auth)
-      end
+      File.unlink(auth) if File.exist?(auth) # Remove legacy per-conversation copies.
       argv = [cfg.executable.to_s, "--json"]
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
       argv.concat(["-p", "-"])
-      env = (defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h).merge("FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
+      env = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
+      env.merge!("HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
       result = nil
       if cfg.credential_resolver
-        env = env.slice("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "FREE_AGENT_HOME", "FREE_AGENT_RUBY")
         credentials = cfg.credential_resolver.call(@conversation.credential_profile, policy)
         if credentials
           env["FREE_BOT_PROVIDER_KEY"] = credentials.fetch("api_key")

@@ -6,7 +6,7 @@ require "free_bot"
 require "free_bot/runner"
 
 class RunnerTest < Minitest::Test
-  Conversation = Struct.new(:token, :agent_session_id, :agent_settings) do
+  Conversation = Struct.new(:token, :agent_session_id, :agent_settings, :credential_profile) do
     def update!(agent_session_id:)
       self.agent_session_id = agent_session_id
     end
@@ -46,6 +46,27 @@ class RunnerTest < Minitest::Test
     end
     assert_equal "agent-id", @conversation.agent_session_id
     assert_equal "event: delta\ndata: {\"text\":\"line\\nline\"}\n\n", io.string
+  end
+
+  def test_child_process_uses_only_its_conversation_home_and_provider_key
+    old_key = ENV["OPENAI_API_KEY"]
+    old_resolver = @settings.credential_resolver
+    ENV["OPENAI_API_KEY"] = "ambient-test-key"
+    cli(<<~'CODE')
+      abort if ENV.key?("OPENAI_API_KEY")
+      abort unless ENV["FREE_AGENT_HOME"] == File.join(ENV.fetch("HOME"), "agent")
+      puts JSON.generate(type: "result", text: ENV.fetch("FREE_BOT_PROVIDER_KEY", "anonymous"))
+    CODE
+    assert_equal "anonymous", @runner.call("hello")
+    @settings.credential_resolver = ->(name, _) { {"api_key" => "test-#{name}"} }
+    conversations = %w[alpha beta].map do |name|
+      Conversation.new(SecureRandom.uuid, nil, {"provider" => "openai-chat", "api_base" => "https://example.test", "model" => name}, name)
+    end
+    replies = conversations.map { |chat| Thread.new { FreeBot::Runner.new(chat).call("hello") } }
+    assert_equal %w[test-alpha test-beta], replies.map(&:value)
+  ensure
+    ENV["OPENAI_API_KEY"] = old_key
+    @settings.credential_resolver = old_resolver
   end
 
   def test_streams_public_steps_without_tool_output

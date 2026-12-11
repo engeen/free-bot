@@ -24,7 +24,8 @@ bin/rails db:migrate
 FreeBot.configure do |bot|
   bot.user_class = "User"
   bot.executable = "/absolute/path/to/free-agent/bin/free-agent"
-  bot.agent_config = { "provider" => "openai-responses", "model" => ENV.fetch("BOT_MODEL") }
+  bot.agent_config = { "provider" => "openai-responses", "model" => "gpt-6.1-sol", "api_base" => "https://api.openai.com/v1" }
+  bot.credential_resolver = ->(name, settings) { ChatProfile.credentials_for(name, settings) } # free-chat
   bot.timeout = 180
 end
 
@@ -39,7 +40,7 @@ chat.messages.pluck(:role, :content, :status)
 
 Блок опционален. `ask!` синхронно возвращает сохранённое сообщение ассистента. `progress` передаёт описание текущего шага в поле `text`, `delta` несёт очередную часть текста, `done` — полный ответ и ID сообщения. Ошибки процесса представлены классом `FreeBot::AgentError`, параллельная отправка в тот же диалог — `FreeBot::Busy`. Приложение само авторизует пользователя, выставляет заголовок `text/event-stream` и закрывает поток. Реализация контроллера есть в соседнем проекте free-chat.
 
-CLI получает запрос через stdin (`--json -p -`), при следующих сообщениях получает `--resume ID`. Для веб-диалогов по умолчанию движок блокирует вызовы Bash пользовательским хуком. Для хоста, запускающего CLI в изолированной среде, доступна настройка `bot.allow_shell = true`. Ключ можно передать через переменную окружения провайдера или `bot.credentials_file` в формате auth.json агента. Состояние и блокировки лежат в `bot.data_root` (по умолчанию `storage/free_bot`), отдельный каталог на диалог. Все процессы приложения должны использовать одни БД и каталог состояния с поддержкой flock.
+CLI получает запрос через stdin (`--json -p -`), при следующих сообщениях получает `--resume ID`. Для веб-диалогов по умолчанию движок блокирует вызовы Bash пользовательским хуком. Для хоста, запускающего CLI в изолированной среде, доступна настройка `bot.allow_shell = true`. Подключение и ключ передаёт хост через `bot.credential_resolver`. Для дочернего CLI движок задаёт отдельные `HOME` и `FREE_AGENT_HOME` внутри каталога диалога. Состояние и блокировки лежат в `bot.data_root` (по умолчанию `storage/free_bot`), отдельный каталог на диалог. Все процессы приложения должны использовать одни БД и каталог состояния с поддержкой flock.
 
 ## Проверка
 
