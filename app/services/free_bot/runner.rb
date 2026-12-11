@@ -37,11 +37,13 @@ module FreeBot
       FileUtils.mkdir_p([home, work], mode: 0o700)
       policy = {"snapshots" => false, "bash_enabled" => cfg.allow_shell}.merge((@conversation.agent_settings || cfg.agent_config).stringify_keys)
       policy["bash_enabled"] = false unless cfg.allow_shell
+      runtime = cfg.session_resolver&.call(@conversation)
+      policy.merge!(runtime.fetch(:settings)) if runtime
       if policy["bash_enabled"]
         policy["docker_image"] ||= cfg.docker_image
         raise AgentError, "Укажите Docker-образ для Bash" if policy["docker_image"].blank?
       end
-      if cfg.connections_resolver
+      if !runtime && cfg.connections_resolver
         policy["connection"] = @conversation.credential_profile || "default"
         policy["model_catalog"] = cfg.model_catalog_resolver.call if cfg.model_catalog_resolver
       end
@@ -49,6 +51,11 @@ module FreeBot
       auth = File.join(home, "auth.json")
       File.unlink(auth) if File.exist?(auth) # Remove legacy per-conversation copies.
       argv = [cfg.executable.to_s, "--json", "--context-mode", "programmatic"]
+      if runtime
+        %w[provider api_base model system_prompt].each do |key|
+          argv.concat(["--#{key.tr('_', '-')}", policy.fetch(key)])
+        end
+      end
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
       argv << "--control-stdio" if interaction
       argv.concat(["--answer-call", pending.question_data.fetch("call_id")]) if pending
@@ -72,8 +79,8 @@ module FreeBot
         env["FREE_AGENT_MCP"] = JSON.generate(servers) if servers.present?
       end
       result = nil
-      if cfg.connections_resolver
-        connections = cfg.connections_resolver.call
+      if runtime || cfg.connections_resolver
+        connections = runtime ? runtime.fetch(:connections) : cfg.connections_resolver.call
         selected = connections[policy.fetch("connection")]
         unless selected && selected["provider"] == policy["provider"] && selected["api_base"] == policy["api_base"]
           raise AgentError, "Проверьте подключение основной модели в Rails credentials."

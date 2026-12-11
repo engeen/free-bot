@@ -142,3 +142,5 @@ bundle install
 bundle exec ruby -Ilib test/runner_test.rb
 gem build free_bot.gemspec
 ```
+
+For user-owned provider credentials, set `bot.session_resolver` to a callable that takes the conversation. It runs on every turn, including a resumed session. Return a hash with `:settings` (string keys for `provider`, `api_base`, `model`, `system_prompt`, `connection`, and `model_catalog`) and `:connections` (named credential records). Put API keys in `:connections` only. This resolver takes precedence over the shared connections and catalog resolvers. Raise `FreeBot::AgentError` to reject the turn when the owner has no credentials.
