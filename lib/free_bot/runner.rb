@@ -38,7 +38,7 @@ module FreeBot
       end
       File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
       auth = File.join(home, "auth.json")
-      if cfg.credentials_file && File.file?(cfg.credentials_file)
+      if !cfg.credential_resolver && cfg.credentials_file && File.file?(cfg.credentials_file)
         FileUtils.copy_file(cfg.credentials_file, auth)
         File.chmod(0o600, auth)
       elsif File.exist?(auth)
@@ -51,33 +51,35 @@ module FreeBot
       result = nil
       if cfg.credential_resolver
         env = env.slice("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "FREE_AGENT_HOME", "FREE_AGENT_RUBY")
-        key = cfg.credential_resolver.call(@conversation.credential_profile, policy)
-        env["FREE_BOT_PROVIDER_KEY"] = key if key
+        credentials = cfg.credential_resolver.call(@conversation.credential_profile, policy)
+        if credentials
+          env["FREE_BOT_PROVIDER_KEY"] = credentials.fetch("api_key")
+          env["FREE_BOT_PROVIDER_LOGIN"] = credentials["login"]
+          argv.insert(1, "--api-key-env", "FREE_BOT_PROVIDER_KEY", "--provider", policy.fetch("provider"), "--api-base", policy.fetch("api_base"))
+        end
       end
       env["FREE_AGENT_AUDIT_TURN"] = turn if turn
+      input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: File::NULL)
       begin
-        input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: File::NULL)
-        begin
-          Timeout.timeout(cfg.timeout) do
-            input.write(prompt)
-            input.close
-            output.each_line do |line|
-              event = JSON.parse(line)
-              case event.fetch("type")
-              when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
-              when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
-              when "result" then result = event.fetch("text")
-              end
+        Timeout.timeout(cfg.timeout) do
+          input.write(prompt)
+          input.close
+          output.each_line do |line|
+            event = JSON.parse(line)
+            case event.fetch("type")
+            when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
+            when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
+            when "result" then result = event.fetch("text")
             end
-            raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)
           end
-        ensure
-          input.close unless input.closed?
-          output.close
-          if process.alive?
-            Process.kill("KILL", -process.pid) rescue nil
-            process.join
-          end
+          raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)
+        end
+      ensure
+        input.close unless input.closed?
+        output.close
+        if process.alive?
+          Process.kill("KILL", -process.pid) rescue nil
+          process.join
         end
       end
       result

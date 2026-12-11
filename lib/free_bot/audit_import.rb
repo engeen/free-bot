@@ -12,7 +12,9 @@ module FreeBot
           attempts[event.fetch("id")] = {model: event["model"], endpoint: event["endpoint"], http_method: event["method"],
             started_at: event["time"], request_body: event["request"]}
         when "response"
-          attempts.fetch(event.fetch("id")).merge!(status: event["status"], response_body: event["response"],
+          row = attempts.fetch(event.fetch("id"))
+          row[:model] = event["model"] if event["model"]
+          row.merge!(status: event["status"], response_body: event["response"],
             error: event["error"], duration_ms: event["duration_ms"], usage: event["usage"])
         else
           actions << event

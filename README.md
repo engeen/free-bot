@@ -48,3 +48,7 @@ bundle install
 bundle exec ruby -Ilib test/runner_test.rb
 gem build free_bot.gemspec
 ```
+
+При создании диалога можно передать `settings:` (параметры CLI) и `credential_profile:` (имя подключения). Приложение может задать `bot.credential_resolver` как callable с аргументами `profile, settings`, возвращающий hash с ключом `"api_key"` и опциональным `"login"`. В этом режиме задайте протокол `provider` и адрес `api_base` и храните секреты в credentials хоста. Пример реализации есть в free-chat.
+
+`chat.agent_session_id` сохраняется из события CLI и используется для продолжения диалога. `answer.api_requests` возвращает попытки HTTP с запросом, ответом, длительностью, статусом и расходом. `answer.actions` содержит наблюдаемые действия. `usage_by_model` на обеих репликах описывает расход одного хода. Для итога по диалогу суммируйте только сообщения ассистента. Журнал сохраняется при импорте. Повторный вызов `FreeBot::Runner.new(chat).import(answer)` обновляет существующие записи.
