@@ -26,9 +26,10 @@ module FreeBot
       work = File.join(@directory, "work")
       FileUtils.mkdir_p([home, work], mode: 0o700)
       # Browser accounts share an OS account. Veto model shell calls before Bash spawns.
-      policy = cfg.agent_config.stringify_keys.merge("snapshots" => false, "hooks" => {
-        "pre_bash" => "echo 'Shell commands are disabled for web conversations' >&2; exit 1"
-      })
+      policy = cfg.agent_config.stringify_keys.merge("snapshots" => false)
+      unless cfg.allow_shell
+        policy["hooks"] = { "pre_bash" => "echo 'Shell commands are disabled for web conversations' >&2; exit 1" }
+      end
       File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
       auth = File.join(home, "auth.json")
       if cfg.credentials_file && File.file?(cfg.credentials_file)

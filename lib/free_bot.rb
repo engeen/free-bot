@@ -8,10 +8,11 @@ module FreeBot
   class AgentError < StandardError; end
 
   class Configuration
-    attr_accessor :user_class, :executable, :data_root, :agent_config, :credentials_file, :timeout
+    attr_accessor :user_class, :executable, :data_root, :agent_config, :credentials_file, :timeout, :allow_shell
     def initialize
       @user_class = "User"
       @executable = ENV.fetch("FREE_AGENT_BIN", "free-agent")
+      @allow_shell = false
       @timeout = 180
       @agent_config = {}
     end
