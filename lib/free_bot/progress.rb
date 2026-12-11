@@ -1,7 +1,9 @@
 module FreeBot
   module Progress
     def self.description(kind, data)
-      data["description"].to_s.strip.presence if kind == "tool_start"
+      return unless kind == "tool_start"
+      data["description"].to_s.strip.presence ||
+        ("Ищу рекомендации в ваших документах" if data["name"] == "Knowledge__search_documents")
     end
 
     def self.label(kind, data)
