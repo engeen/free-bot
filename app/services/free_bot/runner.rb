@@ -67,6 +67,10 @@ module FreeBot
         env.merge!(ENV.to_h.slice("DOCKER_HOST", "DOCKER_CONTEXT"))
         env["DOCKER_CONFIG"] = ENV.fetch("DOCKER_CONFIG") { File.expand_path("~/.docker") }
       end
+      if cfg.mcp_resolver
+        servers = cfg.mcp_resolver.call(@conversation)
+        env["FREE_AGENT_MCP"] = JSON.generate(servers) if servers.present?
+      end
       result = nil
       if cfg.connections_resolver
         connections = cfg.connections_resolver.call
