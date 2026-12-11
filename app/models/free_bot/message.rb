@@ -25,9 +25,24 @@ module FreeBot
       target.attach(io: io, filename: name, content_type: mime, identify: false)
     end
 
+    def checkpoint!(closing)
+      transaction do
+        # Take the write lock before reading the queue so a final checkpoint and
+        # a concurrent submission agree on whether this turn still accepts input.
+        update_columns(accepting_updates: !closing)
+        updates = conversation.messages.where(turn_token: turn_token, status: "queued").pluck(:id, :content)
+        update_columns(accepting_updates: true) if closing && updates.any?
+        updates.map { |id, text| {id: id, text: text} }
+      end
+    end
+
+    def acknowledge!(ids)
+      conversation.messages.where(turn_token: turn_token, status: "queued", id: ids).update_all(status: "complete")
+    end
+
     belongs_to :conversation, class_name: "FreeBot::Conversation"
     has_many :api_requests, -> { order(:started_at) }, class_name: "FreeBot::ApiRequest", dependent: :delete_all
     validates :role, inclusion: { in: %w[user assistant] }
-    validates :status, inclusion: { in: %w[complete running failed] }
+    validates :status, inclusion: { in: %w[complete running failed awaiting_user queued] }
   end
 end

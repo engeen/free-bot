@@ -28,7 +28,9 @@ module FreeBot
       AuditImport.call(answer, File.join(@directory, "agent", "sessions", id, "audit-#{answer.turn_token}.jsonl"))
     end
 
-    def call(prompt, turn: nil, images: [], files: [], on_artifact: nil)
+    PendingQuestion = Struct.new(:data)
+
+    def call(prompt, turn: nil, images: [], files: [], on_artifact: nil, interaction: nil, pending: nil)
       cfg = FreeBot.config
       home = File.join(@directory, "agent")
       work = File.join(@directory, "work")
@@ -48,6 +50,8 @@ module FreeBot
       File.unlink(auth) if File.exist?(auth) # Remove legacy per-conversation copies.
       argv = [cfg.executable.to_s, "--json", "--context-mode", "programmatic"]
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
+      argv << "--control-stdio" if interaction
+      argv.concat(["--answer-call", pending.question_data.fetch("call_id")]) if pending
       if images.any? || files.any?
         urls = images.map { |image| "data:#{image.content_type};base64,#{Base64.strict_encode64(image.download)}" }
         documents = files.map do |file|
@@ -83,12 +87,27 @@ module FreeBot
       input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: File::NULL)
       begin
         Timeout.timeout(cfg.timeout) do
-          input.write(prompt)
-          input.close
+          if interaction
+            input.puts(JSON.generate(prompt))
+            input.flush
+          else
+            input.write(prompt)
+            input.close
+          end
           output.each_line do |line|
             event = JSON.parse(line)
             case event.fetch("type")
             when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
+            when "input_checkpoint"
+              updates = interaction.checkpoint!(event.fetch("closing"))
+              input.puts(JSON.generate(updates: updates))
+              input.flush
+            when "question_answered"
+              pending.update!(status: "complete") if pending && pending.question_data.fetch("call_id") == event.fetch("call_id")
+            when "clarifications_received"
+              interaction.acknowledge!(event.fetch("ids"))
+            when "awaiting_user"
+              result = PendingQuestion.new(event.slice("call_id", "question", "choices"))
             when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
             when "artifact" then on_artifact&.call(event)
             when "result" then result = event.fetch("text")
@@ -99,7 +118,7 @@ module FreeBot
               end
             end
           end
-          raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)
+          raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && (result.is_a?(String) || result.is_a?(PendingQuestion))
         end
       ensure
         input.close unless input.closed?

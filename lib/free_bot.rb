@@ -1,3 +1,4 @@
+require_relative "free_bot/progress"
 require_relative "free_bot/sse"
 require "rails"
 require "active_record"
