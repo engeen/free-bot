@@ -1,5 +1,5 @@
 require_relative "free_bot/sse"
-require "rails/engine"
+require "rails"
 require "active_record"
 require "securerandom"
 
