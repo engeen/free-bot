@@ -1,6 +1,7 @@
 require_relative "free_bot/sse"
 require "rails"
 require "active_record"
+require "active_storage/engine"
 require "securerandom"
 
 module FreeBot

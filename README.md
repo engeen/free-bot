@@ -13,6 +13,7 @@ gem "free_bot", path: "../free-bot"
 ```sh
 bundle install
 bin/rails generate free_bot:install --user-class=User
+bin/rails active_storage:install
 bin/rails db:migrate
 ```
 
@@ -58,3 +59,5 @@ gem build free_bot.gemspec
 Для передачи нескольких подключений задайте `bot.connections_resolver` и `bot.model_catalog_resolver`. Первый возвращает именованные протоколы, адреса и авторизации, второй — доступные модели со ссылками на подключения. Runner передаёт авторизации процессу CLI в памяти и обновляет каталог при каждом запуске. Рабочие настройки и метрики диалога хранят только имена подключений.
 
 Генератор установки добавляет `docker/free_bot/Dockerfile` в приложение. Команда `bin/rails free_bot:sandbox:build` собирает образ `free-bot-sandbox:local`; тег по умолчанию задаётся в `bot.docker_image`. Хост может запретить Bash глобально параметром `bot.allow_shell = false`. Профиль диалога может отключить Bash или выбрать другой Docker-образ.
+
+Метод `chat.ask!(text, images: uploads)` принимает до пяти загруженных изображений JPEG, PNG, WebP или GIF по 5 МБ. Они прикрепляются к сообщению пользователя через Active Storage. Настройте сервис Active Storage в приложении. Текст при наличии вложений можно оставить пустым. Для передачи изображений требуется CLI с поддержкой `--prompt-json`.

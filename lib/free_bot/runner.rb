@@ -1,4 +1,5 @@
 require "fileutils"
+require "base64"
 require "json"
 require "open3"
 require_relative "audit_import"
@@ -27,7 +28,7 @@ module FreeBot
       AuditImport.call(answer, File.join(@directory, "agent", "sessions", id, "audit-#{answer.turn_token}.jsonl"))
     end
 
-    def call(prompt, turn: nil)
+    def call(prompt, turn: nil, images: [])
       cfg = FreeBot.config
       home = File.join(@directory, "agent")
       work = File.join(@directory, "work")
@@ -47,6 +48,11 @@ module FreeBot
       File.unlink(auth) if File.exist?(auth) # Remove legacy per-conversation copies.
       argv = [cfg.executable.to_s, "--json"]
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
+      if images.any?
+        urls = images.map { |image| "data:#{image.content_type};base64,#{Base64.strict_encode64(image.download)}" }
+        prompt = JSON.generate(text: prompt, images: urls)
+        argv << "--prompt-json"
+      end
       argv.concat(["-p", "-"])
       env = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
       env.merge!("FREE_BOT_MANAGED_SESSION" => "1", "HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
