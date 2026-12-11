@@ -79,8 +79,9 @@ class RunnerTest < Minitest::Test
     CODE
     events = []
     @runner.call("hello") { |kind, data| events << [kind, data] }
-    assert_equal ["Обращение к модели", "Проверяю ленту", "Вызов инструмента заблокирован", "Вызов инструмента завершён"]
-      .map { |text| [:progress, {text: text}] }, events
+    assert_equal %w[status action status status], events.map { |_, data| data.fetch(:kind) }
+    assert_equal ["Обращение к модели", "Проверяю ленту", "Вызов инструмента заблокирован", "Вызов инструмента завершён"],
+      events.map { |_, data| data.fetch(:text) }
   end
 
   def test_invalid_protocol_and_missing_result_release_lock

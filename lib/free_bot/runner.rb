@@ -83,8 +83,10 @@ module FreeBot
             when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
             when "result" then result = event.fetch("text")
             else
-              label = Progress.label(event["type"], event)
-              yield(:progress, { text: label }) if label && block_given?
+              if block_given? && (label = Progress.label(event["type"], event))
+                kind = Progress.description(event["type"], event) ? "action" : "status"
+                yield(:progress, { text: label, kind: kind })
+              end
             end
           end
           raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)
