@@ -28,7 +28,7 @@ module FreeBot
       AuditImport.call(answer, File.join(@directory, "agent", "sessions", id, "audit-#{answer.turn_token}.jsonl"))
     end
 
-    def call(prompt, turn: nil, images: [])
+    def call(prompt, turn: nil, images: [], files: [], on_artifact: nil)
       cfg = FreeBot.config
       home = File.join(@directory, "agent")
       work = File.join(@directory, "work")
@@ -46,11 +46,14 @@ module FreeBot
       File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
       auth = File.join(home, "auth.json")
       File.unlink(auth) if File.exist?(auth) # Remove legacy per-conversation copies.
-      argv = [cfg.executable.to_s, "--json"]
+      argv = [cfg.executable.to_s, "--json", "--context-mode", "programmatic"]
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
-      if images.any?
+      if images.any? || files.any?
         urls = images.map { |image| "data:#{image.content_type};base64,#{Base64.strict_encode64(image.download)}" }
-        prompt = JSON.generate(text: prompt, images: urls)
+        documents = files.map do |file|
+          {filename: file.filename.to_s, file_data: "data:#{file.content_type};base64,#{Base64.strict_encode64(file.download)}"}
+        end
+        prompt = JSON.generate(text: prompt, images: urls, files: documents)
         argv << "--prompt-json"
       end
       argv.concat(["-p", "-"])
@@ -87,6 +90,7 @@ module FreeBot
             case event.fetch("type")
             when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
             when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
+            when "artifact" then on_artifact&.call(event)
             when "result" then result = event.fetch("text")
             else
               if block_given? && (label = Progress.label(event["type"], event))
