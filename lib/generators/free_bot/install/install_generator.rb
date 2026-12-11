@@ -1,0 +1,18 @@
+require "rails/generators"
+require "rails/generators/active_record"
+
+module FreeBot
+  class InstallGenerator < Rails::Generators::Base
+    include Rails::Generators::Migration
+    namespace "free_bot:install"
+    source_root File.expand_path("templates", __dir__)
+    class_option :user_class, type: :string, default: "User"
+    def self.next_migration_number(dirname)
+      ActiveRecord::Generators::Base.next_migration_number(dirname)
+    end
+    def install
+      template "initializer.rb.tt", "config/initializers/free_bot.rb"
+      migration_template "create_free_bot_tables.rb.tt", "db/migrate/create_free_bot_tables.rb"
+    end
+  end
+end

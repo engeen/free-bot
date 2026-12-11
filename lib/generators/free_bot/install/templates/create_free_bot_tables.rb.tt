@@ -1,0 +1,22 @@
+class CreateFreeBotTables < ActiveRecord::Migration[8.0]
+  def change
+    create_table :free_bot_conversations do |t|
+      t.references :user, null: false, foreign_key: { to_table: <%= options[:user_class].tableize.tr("/", "_").to_sym.inspect %> }
+      t.string :title, null: false
+      t.string :token, null: false
+      t.string :agent_session_id
+      t.timestamps
+    end
+    add_index :free_bot_conversations, :token, unique: true
+
+    create_table :free_bot_messages do |t|
+      t.references :conversation, null: false, foreign_key: { to_table: :free_bot_conversations }
+      t.string :role, null: false
+      t.string :status, null: false, default: "complete"
+      t.text :content, null: false
+      t.timestamps
+    end
+    add_index :free_bot_messages, :conversation_id, unique: true, where: "status = 'running'",
+              name: "free_bot_one_running_reply"
+  end
+end

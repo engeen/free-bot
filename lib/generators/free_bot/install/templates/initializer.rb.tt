@@ -1,0 +1,3 @@
+FreeBot.configure do |bot|
+  bot.user_class = <%= options[:user_class].inspect %>
+end
