@@ -1,5 +1,3 @@
-require "free_bot/runner"
-
 module FreeBot
   class Conversation < ActiveRecord::Base
     belongs_to :user, class_name: FreeBot.config.user_class.to_s
