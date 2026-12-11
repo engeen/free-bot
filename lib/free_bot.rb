@@ -1,3 +1,4 @@
+require_relative "free_bot/sse"
 require "rails/engine"
 require "active_record"
 require "securerandom"

@@ -10,6 +10,18 @@ module FreeBot
     def ask!(text, &listener)
       raise ArgumentError, "Введите сообщение" if text.blank?
       raise ArgumentError, "Сообщение длиннее 32 000 символов" if text.length > 32_000
+      runner = Runner.new(self)
+      runner.synchronize do
+        reload
+        # The previous Rails process may have stopped between spawn and persistence.
+        messages.where(status: "running").update_all(status: "failed")
+        perform_turn(runner, text, &listener)
+      end
+    end
+
+    private
+
+    def perform_turn(runner, text, &listener)
       answer = nil
       begin
         transaction do
@@ -22,7 +34,7 @@ module FreeBot
         raise Busy, "В этом диалоге уже готовится ответ"
       end
       begin
-        result = Runner.new(self).call(text, &listener)
+        result = runner.call(text, &listener)
         answer.update!(content: result, status: "complete")
         touch
       ensure

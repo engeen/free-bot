@@ -1,0 +1,77 @@
+require "fileutils"
+require "json"
+require "open3"
+require "tempfile"
+require "timeout"
+
+module FreeBot
+  class Runner
+    def initialize(conversation)
+      @conversation = conversation
+      root = FreeBot.config.data_root || Rails.root.join("storage/free_bot")
+      @directory = File.join(root.to_s, conversation.token)
+    end
+
+    def synchronize
+      FileUtils.mkdir_p(@directory, mode: 0o700)
+      File.open(File.join(@directory, "turn.lock"), File::RDWR | File::CREAT, 0o600) do |file|
+        raise Busy, "В этом диалоге уже готовится ответ" unless file.flock(File::LOCK_EX | File::LOCK_NB)
+        yield
+      end
+    end
+
+    def call(prompt)
+      cfg = FreeBot.config
+      home = File.join(@directory, "agent")
+      work = File.join(@directory, "work")
+      FileUtils.mkdir_p([home, work], mode: 0o700)
+      # Browser accounts share an OS account. Veto model shell calls before Bash spawns.
+      policy = cfg.agent_config.stringify_keys.merge("snapshots" => false, "hooks" => {
+        "pre_bash" => "echo 'Shell commands are disabled for web conversations' >&2; exit 1"
+      })
+      File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
+      auth = File.join(home, "auth.json")
+      if cfg.credentials_file && File.file?(cfg.credentials_file)
+        FileUtils.copy_file(cfg.credentials_file, auth)
+        File.chmod(0o600, auth)
+      elsif File.exist?(auth)
+        File.unlink(auth)
+      end
+      argv = [cfg.executable.to_s, "--json"]
+      argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
+      argv.concat(["-p", "-"])
+      env = (defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h).merge("FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
+      result = nil
+      Tempfile.create("free-bot-cli") do |err|
+        input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: err)
+        begin
+          Timeout.timeout(cfg.timeout) do
+            input.write(prompt)
+            input.close
+            output.each_line do |line|
+              event = JSON.parse(line)
+              case event.fetch("type")
+              when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
+              when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
+              when "result" then result = event.fetch("text")
+              end
+            end
+            raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && result.is_a?(String)
+          end
+        ensure
+          input.close unless input.closed?
+          output.close
+          if process.alive?
+            Process.kill("KILL", -process.pid) rescue nil
+            process.join
+          end
+        end
+      end
+      result
+    rescue Timeout::Error
+      raise AgentError, "Истекло время ожидания агента"
+    rescue JSON::ParserError, KeyError, SystemCallError => e
+      raise AgentError, "Ошибка соединения с CLI (#{e.class})"
+    end
+  end
+end
