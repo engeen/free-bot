@@ -5,6 +5,8 @@ require "rbconfig"
 require "free_bot"
 require "free_bot/runner"
 
+I18n.load_path.concat(Dir[File.expand_path("../config/locales/*.yml", __dir__)])
+
 class RunnerTest < Minitest::Test
   Conversation = Struct.new(:token, :agent_session_id, :agent_settings, :credential_profile) do
     def update!(agent_session_id:)
@@ -80,7 +82,7 @@ class RunnerTest < Minitest::Test
     events = []
     @runner.call("hello") { |kind, data| events << [kind, data] }
     assert_equal %w[status action status status], events.map { |_, data| data.fetch(:kind) }
-    assert_equal ["Обращение к модели", "Проверяю ленту", "Вызов инструмента заблокирован", "Вызов инструмента завершён"],
+    assert_equal ["Contacting the model", "Проверяю ленту", "Tool call blocked", "Tool call completed"],
       events.map { |_, data| data.fetch(:text) }
   end
 

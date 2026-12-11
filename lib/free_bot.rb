@@ -29,7 +29,7 @@ module FreeBot
     yield config
   end
 
-  def self.start!(user:, title: "Новый диалог", settings: config.agent_config, credential_profile: nil)
+  def self.start!(user:, title: I18n.t("free_bot.new_conversation"), settings: config.agent_config, credential_profile: nil)
     Conversation.create!(user: user, title: title, agent_settings: settings.stringify_keys, credential_profile: credential_profile)
   end
 

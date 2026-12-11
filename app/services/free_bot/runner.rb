@@ -17,7 +17,7 @@ module FreeBot
     def synchronize
       FileUtils.mkdir_p(@directory, mode: 0o700)
       File.open(File.join(@directory, "turn.lock"), File::RDWR | File::CREAT, 0o600) do |file|
-        raise Busy, "В этом диалоге уже готовится ответ" unless file.flock(File::LOCK_EX | File::LOCK_NB)
+        raise Busy, I18n.t("free_bot.busy") unless file.flock(File::LOCK_EX | File::LOCK_NB)
         yield
       end
     end
@@ -41,7 +41,7 @@ module FreeBot
       policy.merge!(runtime.fetch(:settings)) if runtime
       if policy["bash_enabled"]
         policy["docker_image"] ||= cfg.docker_image
-        raise AgentError, "Укажите Docker-образ для Bash" if policy["docker_image"].blank?
+        raise AgentError, I18n.t("free_bot.specify_a_docker_image_for_bash") if policy["docker_image"].blank?
       end
       if !runtime && cfg.connections_resolver
         policy["connection"] = @conversation.credential_profile || "default"
@@ -83,7 +83,7 @@ module FreeBot
         connections = runtime ? runtime.fetch(:connections) : cfg.connections_resolver.call
         selected = connections[policy.fetch("connection")]
         unless selected && selected["provider"] == policy["provider"] && selected["api_base"] == policy["api_base"]
-          raise AgentError, "Проверьте подключение основной модели в Rails credentials."
+          raise AgentError, I18n.t("free_bot.invalid_primary_connection")
         end
         env["FREE_AGENT_CONNECTIONS"] = JSON.generate(connections)
       elsif cfg.credential_resolver
@@ -129,7 +129,7 @@ module FreeBot
               end
             end
           end
-          raise AgentError, "Агент не смог завершить ответ. Проверьте подключение к модели." unless process.value.success? && (result.is_a?(String) || result.is_a?(PendingQuestion))
+          raise AgentError, I18n.t("free_bot.reply_failed") unless process.value.success? && (result.is_a?(String) || result.is_a?(PendingQuestion))
         end
       ensure
         input.close unless input.closed?
@@ -141,9 +141,9 @@ module FreeBot
       end
       result
     rescue Timeout::Error
-      raise AgentError, "Истекло время ожидания агента"
+      raise AgentError, I18n.t("free_bot.the_agent_timed_out")
     rescue JSON::ParserError, KeyError, SystemCallError => e
-      raise AgentError, "Ошибка соединения с CLI (#{e.class})"
+      raise AgentError, I18n.t("free_bot.cli_connection_error_error", error: e.class)
     end
   end
 end

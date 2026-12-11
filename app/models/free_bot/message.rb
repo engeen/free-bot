@@ -10,7 +10,7 @@ module FreeBot
 
     def attach_model_file!(artifact)
       encoded = artifact.fetch("data")
-      raise AgentError, "Слишком большой файл результата" if encoded.bytesize > 28.megabytes
+      raise AgentError, I18n.t("free_bot.the_output_file_is_too_large") if encoded.bytesize > 28.megabytes
       io = StringIO.new(Base64.strict_decode64(encoded))
       mime = artifact.fetch("content_type")
       name = File.basename(artifact.fetch("filename"))
@@ -19,7 +19,7 @@ module FreeBot
       elsif TEXT_TYPES[File.extname(name).downcase] == mime && io.string.dup.force_encoding("UTF-8").valid_encoding?
         target = files
       else
-        raise AgentError, "Неизвестный формат результата модели"
+        raise AgentError, I18n.t("free_bot.unknown_model_output_format")
       end
       io.rewind
       target.attach(io: io, filename: name, content_type: mime, identify: false)
