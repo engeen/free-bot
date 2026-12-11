@@ -34,6 +34,10 @@ module FreeBot
       FileUtils.mkdir_p([home, work], mode: 0o700)
       policy = {"snapshots" => false, "bash_enabled" => cfg.allow_shell}.merge((@conversation.agent_settings || cfg.agent_config).stringify_keys)
       policy["bash_enabled"] = false unless cfg.allow_shell
+      if policy["bash_enabled"]
+        policy["docker_image"] ||= cfg.docker_image
+        raise AgentError, "Укажите Docker-образ для Bash" if policy["docker_image"].blank?
+      end
       if cfg.connections_resolver
         policy["connection"] = @conversation.credential_profile || "default"
         policy["model_catalog"] = cfg.model_catalog_resolver.call if cfg.model_catalog_resolver
@@ -46,6 +50,10 @@ module FreeBot
       argv.concat(["-p", "-"])
       env = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
       env.merge!("FREE_BOT_MANAGED_SESSION" => "1", "HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
+      if policy["docker_image"]
+        env.merge!(ENV.to_h.slice("DOCKER_HOST", "DOCKER_CONTEXT"))
+        env["DOCKER_CONFIG"] = ENV.fetch("DOCKER_CONFIG") { File.expand_path("~/.docker") }
+      end
       result = nil
       if cfg.connections_resolver
         connections = cfg.connections_resolver.call

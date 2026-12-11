@@ -1,3 +1,4 @@
 FreeBot.configure do |bot|
+  bot.docker_image = "free-bot-sandbox:local"
   bot.user_class = <%= options[:user_class].inspect %>
 end

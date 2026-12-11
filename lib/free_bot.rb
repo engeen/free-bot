@@ -12,7 +12,7 @@ module FreeBot
     def initialize
       @user_class = "User"
       @executable = "free-agent"
-      @allow_shell = false
+      @allow_shell = true
       @timeout = 180
       @docker_image = "free-bot-sandbox:local"
       @agent_config = {}
