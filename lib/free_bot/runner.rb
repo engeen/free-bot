@@ -32,10 +32,11 @@ module FreeBot
       home = File.join(@directory, "agent")
       work = File.join(@directory, "work")
       FileUtils.mkdir_p([home, work], mode: 0o700)
-      # Browser accounts share an OS account. Veto model shell calls before Bash spawns.
-      policy = (@conversation.agent_settings || cfg.agent_config).stringify_keys.merge("snapshots" => false)
-      unless cfg.allow_shell
-        policy["hooks"] = { "pre_bash" => "echo 'Shell commands are disabled for web conversations' >&2; exit 1" }
+      policy = {"snapshots" => false, "bash_enabled" => cfg.allow_shell}.merge((@conversation.agent_settings || cfg.agent_config).stringify_keys)
+      policy["bash_enabled"] = false unless cfg.allow_shell
+      if cfg.connections_resolver
+        policy["connection"] = @conversation.credential_profile || "default"
+        policy["model_catalog"] = cfg.model_catalog_resolver.call if cfg.model_catalog_resolver
       end
       File.write(File.join(home, "config.json"), JSON.generate(policy), perm: 0o600)
       auth = File.join(home, "auth.json")
@@ -44,9 +45,16 @@ module FreeBot
       argv.concat(["--resume", @conversation.agent_session_id]) if @conversation.agent_session_id.present?
       argv.concat(["-p", "-"])
       env = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
-      env.merge!("HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
+      env.merge!("FREE_BOT_MANAGED_SESSION" => "1", "HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
       result = nil
-      if cfg.credential_resolver
+      if cfg.connections_resolver
+        connections = cfg.connections_resolver.call
+        selected = connections[policy.fetch("connection")]
+        unless selected && selected["provider"] == policy["provider"] && selected["api_base"] == policy["api_base"]
+          raise AgentError, "Проверьте подключение основной модели в Rails credentials."
+        end
+        env["FREE_AGENT_CONNECTIONS"] = JSON.generate(connections)
+      elsif cfg.credential_resolver
         credentials = cfg.credential_resolver.call(@conversation.credential_profile, policy)
         if credentials
           env["FREE_BOT_PROVIDER_KEY"] = credentials.fetch("api_key")

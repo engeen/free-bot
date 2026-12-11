@@ -11,6 +11,7 @@ module FreeBot
       ActiveRecord::Generators::Base.next_migration_number(dirname)
     end
     def install
+      copy_file "sandbox.Dockerfile", "docker/free_bot/Dockerfile"
       template "initializer.rb.tt", "config/initializers/free_bot.rb"
       migration_template "create_free_bot_tables.rb.tt", "db/migrate/create_free_bot_tables.rb"
       migration_template "add_free_bot_audit.rb.tt", "db/migrate/add_free_bot_audit.rb"

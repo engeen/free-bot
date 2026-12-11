@@ -8,12 +8,13 @@ module FreeBot
   class AgentError < StandardError; end
 
   class Configuration
-    attr_accessor :user_class, :executable, :data_root, :agent_config, :timeout, :allow_shell, :credential_resolver
+    attr_accessor :user_class, :executable, :data_root, :agent_config, :timeout, :allow_shell, :credential_resolver, :connections_resolver, :model_catalog_resolver, :docker_image
     def initialize
       @user_class = "User"
       @executable = "free-agent"
       @allow_shell = false
       @timeout = 180
+      @docker_image = "free-bot-sandbox:local"
       @agent_config = {}
     end
   end
