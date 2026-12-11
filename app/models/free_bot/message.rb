@@ -1,6 +1,7 @@
 module FreeBot
   class Message < ActiveRecord::Base
     belongs_to :conversation, class_name: "FreeBot::Conversation"
+    has_many :api_requests, -> { order(:started_at) }, class_name: "FreeBot::ApiRequest", dependent: :delete_all
     validates :role, inclusion: { in: %w[user assistant] }
     validates :status, inclusion: { in: %w[complete running failed] }
   end

@@ -1,7 +1,7 @@
 require "fileutils"
 require "json"
 require "open3"
-require "tempfile"
+require_relative "audit_import"
 require "timeout"
 
 module FreeBot
@@ -20,13 +20,19 @@ module FreeBot
       end
     end
 
-    def call(prompt)
+    def import(answer)
+      id = @conversation.agent_session_id
+      return unless id.to_s.match?(/\A[\w-]+\z/) && answer.turn_token.to_s.match?(/\A[0-9a-f-]{36}\z/)
+      AuditImport.call(answer, File.join(@directory, "agent", "sessions", id, "audit-#{answer.turn_token}.jsonl"))
+    end
+
+    def call(prompt, turn: nil)
       cfg = FreeBot.config
       home = File.join(@directory, "agent")
       work = File.join(@directory, "work")
       FileUtils.mkdir_p([home, work], mode: 0o700)
       # Browser accounts share an OS account. Veto model shell calls before Bash spawns.
-      policy = cfg.agent_config.stringify_keys.merge("snapshots" => false)
+      policy = (@conversation.agent_settings || cfg.agent_config).stringify_keys.merge("snapshots" => false)
       unless cfg.allow_shell
         policy["hooks"] = { "pre_bash" => "echo 'Shell commands are disabled for web conversations' >&2; exit 1" }
       end
@@ -43,8 +49,14 @@ module FreeBot
       argv.concat(["-p", "-"])
       env = (defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h).merge("FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
       result = nil
-      Tempfile.create("free-bot-cli") do |err|
-        input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: err)
+      if cfg.credential_resolver
+        env = env.slice("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "FREE_AGENT_HOME", "FREE_AGENT_RUBY")
+        key = cfg.credential_resolver.call(@conversation.credential_profile, policy)
+        env["FREE_BOT_PROVIDER_KEY"] = key if key
+      end
+      env["FREE_AGENT_AUDIT_TURN"] = turn if turn
+      begin
+        input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: File::NULL)
         begin
           Timeout.timeout(cfg.timeout) do
             input.write(prompt)

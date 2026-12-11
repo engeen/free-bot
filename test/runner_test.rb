@@ -6,7 +6,7 @@ require "free_bot"
 require "free_bot/runner"
 
 class RunnerTest < Minitest::Test
-  Conversation = Struct.new(:token, :agent_session_id) do
+  Conversation = Struct.new(:token, :agent_session_id, :agent_settings) do
     def update!(agent_session_id:)
       self.agent_session_id = agent_session_id
     end
