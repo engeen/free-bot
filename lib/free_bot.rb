@@ -10,7 +10,7 @@ module FreeBot
   class AgentError < StandardError; end
 
   class Configuration
-    attr_accessor :user_class, :executable, :data_root, :agent_config, :timeout, :allow_shell, :credential_resolver, :connections_resolver, :model_catalog_resolver, :session_resolver, :mcp_resolver, :docker_image
+    attr_accessor :user_class, :project_class, :executable, :data_root, :agent_config, :timeout, :allow_shell, :credential_resolver, :connections_resolver, :model_catalog_resolver, :session_resolver, :mcp_resolver, :docker_image
     def initialize
       @user_class = "User"
       @executable = "free-agent"
@@ -29,8 +29,9 @@ module FreeBot
     yield config
   end
 
-  def self.start!(user:, title: I18n.t("free_bot.new_conversation"), settings: config.agent_config, credential_profile: nil)
-    Conversation.create!(user: user, title: title, agent_settings: settings.stringify_keys, credential_profile: credential_profile)
+  def self.start!(user:, title: I18n.t("free_bot.new_conversation"), settings: config.agent_config, credential_profile: nil, project: nil)
+    attributes = project ? { project: project } : {}
+    Conversation.create!(**attributes, user: user, title: title, agent_settings: settings.stringify_keys, credential_profile: credential_profile)
   end
 
   def self.for(user)

@@ -1,6 +1,7 @@
 module FreeBot
   class Conversation < ActiveRecord::Base
     belongs_to :user, class_name: FreeBot.config.user_class.to_s
+    belongs_to :project, class_name: FreeBot.config.project_class, optional: true if FreeBot.config.project_class.present?
     has_many :messages, -> { order(:id) }, class_name: "FreeBot::Message", dependent: :destroy
     validates :title, presence: true, length: { maximum: 160 }
     before_create { self.token ||= SecureRandom.uuid }
@@ -44,12 +45,7 @@ module FreeBot
       runner = Runner.new(self)
       runner.synchronize do
         reload
-        # The previous Rails process may have stopped between spawn and persistence.
-        messages.where(status: "running").each do |stale|
-          runner.import(stale) if stale.turn_token
-          stale.update!(status: "failed", accepting_updates: false)
-          messages.where(turn_token: stale.turn_token, status: "queued").update_all(status: "failed")
-        end
+        recover_interrupted_turns(runner)
         pending = messages.find_by(status: "awaiting_user")
         if pending&.id != answer_to
           raise Busy, I18n.t("free_bot.stale_question")
@@ -58,7 +54,27 @@ module FreeBot
       end
     end
 
+    # A disconnected client can resume polling after the worker handling its turn exited.
+    def refresh_turn_status!
+      return unless messages.exists?(status: "running")
+      runner = Runner.new(self)
+      runner.synchronize { recover_interrupted_turns(runner) }
+    rescue Busy
+      # A live turn owns the lock and will persist its own terminal status.
+      nil
+    end
+
     private
+
+    def recover_interrupted_turns(runner)
+      transaction do
+        messages.where(status: "running").each do |stale|
+          runner.import(stale) if stale.turn_token
+          stale.update!(status: "failed", accepting_updates: false)
+          messages.where(turn_token: stale.turn_token, status: "queued").update_all(status: "failed")
+        end
+      end
+    end
 
     def perform_turn(runner, text, attachments, documents, pending, &listener)
       question = answer = nil

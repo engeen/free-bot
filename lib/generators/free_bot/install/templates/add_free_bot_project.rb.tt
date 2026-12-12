@@ -1,0 +1,5 @@
+class AddFreeBotProject < ActiveRecord::Migration[8.0]
+  def change
+    add_reference :free_bot_conversations, :project, foreign_key: { to_table: <%= options[:project_class].tableize.tr("/", "_").to_sym.inspect %>, on_delete: :nullify }
+  end
+end
