@@ -54,6 +54,24 @@ module FreeBot
       end
     end
 
+    def resumable_answer
+      return if agent_session_id.blank?
+      answer = messages.where(role: "assistant").last
+      answer if answer&.status == "failed" && Array(answer.actions).any? { |event| event["kind"] == "model_call" }
+    end
+
+    def resume_reply!(message_id, &listener)
+      runner = Runner.new(self)
+      runner.synchronize do
+        reload
+        recover_interrupted_turns(runner)
+        unless resumable_answer&.id == message_id && message_id.present? && !messages.exists?(status: "awaiting_user")
+          raise Busy, I18n.t("free_bot.finished_turn")
+        end
+        perform_turn(runner, nil, [], [], nil, &listener)
+      end
+    end
+
     # A disconnected client can resume polling after the worker handling its turn exited.
     def refresh_turn_status!
       return unless messages.exists?(status: "running")
@@ -70,7 +88,7 @@ module FreeBot
       transaction do
         messages.where(status: "running").each do |stale|
           runner.import(stale) if stale.turn_token
-          stale.update!(status: "failed", accepting_updates: false)
+          stale.update!(status: "failed", accepting_updates: false, failure: {"key" => "interrupted"})
           messages.where(turn_token: stale.turn_token, status: "queued").update_all(status: "failed")
         end
       end
@@ -81,9 +99,9 @@ module FreeBot
       begin
         transaction do
           turn = SecureRandom.uuid
-          question = messages.create!(turn_token: turn, role: "user", content: text, images: attachments, files: documents)
+          question = messages.create!(turn_token: turn, role: "user", content: text, images: attachments, files: documents) unless text.nil?
           answer = messages.create!(turn_token: turn, role: "assistant", status: "running", accepting_updates: true, content: "")
-          update!(title: text.squish.presence&.truncate(64) || (documents.empty? ? I18n.t("free_bot.images") : I18n.t("free_bot.files"))) if I18n.available_locales.any? { |locale| title == I18n.t("free_bot.new_conversation", locale: locale) }
+          update!(title: text.squish.presence&.truncate(64) || (documents.empty? ? I18n.t("free_bot.images") : I18n.t("free_bot.files"))) if question && I18n.available_locales.any? { |locale| title == I18n.t("free_bot.new_conversation", locale: locale) }
           touch
         end
       rescue ActiveRecord::RecordNotUnique
@@ -91,7 +109,7 @@ module FreeBot
       end
       begin
         listener&.call(:started, {turn: answer.turn_token})
-        result = runner.call(text, turn: answer.turn_token, images: question.images, files: question.files, on_artifact: answer.method(:attach_model_file!), interaction: answer, pending: pending, &listener)
+        result = runner.call(text, turn: answer.turn_token, images: question&.images || [], files: question&.files || [], on_artifact: answer.method(:attach_model_file!), interaction: answer, pending: pending, &listener)
         runner.import(answer)
         if result.is_a?(Runner::PendingQuestion)
           answer.update!(content: result.data.fetch("question"), question_data: result.data, status: "awaiting_user", accepting_updates: false)
@@ -99,9 +117,12 @@ module FreeBot
           answer.update!(content: result, status: "complete", accepting_updates: false)
         end
         touch
+      rescue AgentError => error
+        failure = error.failure
+        raise
       ensure
         if answer.status == "running"
-          answer.update!(status: "failed", accepting_updates: false)
+          answer.update!(status: "failed", accepting_updates: false, failure: failure || {"key" => "interrupted"})
           messages.where(turn_token: answer.turn_token, status: "queued").update_all(status: "failed")
           runner.import(answer)
         end

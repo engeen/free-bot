@@ -29,7 +29,11 @@ bin/rails free_bot:sandbox:build
 
 If the application has not installed Active Storage yet, run `bin/rails active_storage:install` before migrating and configure its storage service. The FreeBot generator creates an initializer, migrations for conversations, messages, and API requests, and `docker/free_bot/Dockerfile`. For a UUID user key or a custom user table name, adjust the generated user reference before running the migrations.
 
-The build task uses Docker to build the default `free-bot-sandbox:local` image. With Bash enabled, commands run in a persistent session container with the working directory mounted at `/workspace`. Rails and provider requests run on the host. For a deployment without shell access, set `bot.allow_shell = false` and skip the image build.
+`bot.timeout` defaults to 600 seconds of active CLI work. Gateway queue waits pause this timer. `bot.gateway_turn_timeout` caps the entire gateway turn at 900 seconds by default, including all waits. Direct turns use only the active limit. The session resolver may return `:timeout` and `:gateway_turn_timeout` in seconds alongside `:settings` to override these defaults per turn.
+
+Use the install generator's `add_free_bot_failure` migration when upgrading an existing host. Failed assistant messages expose `failure_description`. Call `chat.resume_reply!(chat.resumable_answer.id, &listener)` when a resumable answer exists. This starts a new audit turn in the same session using `--resume-turn`.
+
+The sandbox includes Python 3 as both `python` and `python3`. The build task uses Docker to build the default `free-bot-sandbox:local` image. With Bash enabled, commands run in a persistent session container with the working directory mounted at `/workspace`. Rails and provider requests run on the host. For a deployment without shell access, set `bot.allow_shell = false` and skip the image build.
 
 ## Configuration
 

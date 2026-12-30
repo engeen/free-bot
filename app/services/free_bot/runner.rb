@@ -28,6 +28,7 @@ module FreeBot
       AuditImport.call(answer, File.join(@directory, "agent", "sessions", id, "audit-#{answer.turn_token}.jsonl"))
     end
 
+    TurnTimeout = Class.new(Timeout::Error)
     PendingQuestion = Struct.new(:data)
 
     def call(prompt, turn: nil, images: [], files: [], on_artifact: nil, interaction: nil, pending: nil)
@@ -67,7 +68,7 @@ module FreeBot
         prompt = JSON.generate(text: prompt, images: urls, files: documents)
         argv << "--prompt-json"
       end
-      argv.concat(["-p", "-"])
+      argv.concat(prompt.nil? ? ["--resume-turn"] : ["-p", "-"])
       env = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
       env.merge!("FREE_BOT_MANAGED_SESSION" => "1", "HOME" => @directory, "FREE_AGENT_HOME" => home, "FREE_AGENT_RUBY" => RbConfig.ruby)
       if policy["docker_image"]
@@ -94,19 +95,46 @@ module FreeBot
           argv.insert(1, "--api-key-env", "FREE_BOT_PROVIDER_KEY", "--provider", policy.fetch("provider"), "--api-base", policy.fetch("api_base"))
         end
       end
+      env["FA_GATEWAY_TOKEN"] = runtime[:gateway_token] if runtime && runtime[:gateway_token]
       env["FREE_AGENT_AUDIT_TURN"] = turn if turn
       input, output, process = Open3.popen2(env, *argv, chdir: work, pgroup: true, unsetenv_others: true, err: File::NULL)
       begin
-        Timeout.timeout(cfg.timeout) do
+        gateway = policy["gateway"] && policy["gateway"].fetch("enabled", true)
+        active_timeout = runtime&.dig(:timeout) || cfg.timeout
+        turn_timeout = gateway ? (runtime&.dig(:gateway_turn_timeout) || cfg.gateway_turn_timeout) : active_timeout
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        deadline = started + active_timeout
+        turn_deadline = started + turn_timeout
+        waiting_since = nil
+        Timeout.timeout(turn_timeout, gateway ? TurnTimeout : nil) do
           if interaction
-            input.puts(JSON.generate(prompt))
-            input.flush
+            unless prompt.nil?
+              input.puts(JSON.generate(prompt))
+              input.flush
+            end
           else
             input.write(prompt)
             input.close
           end
-          output.each_line do |line|
+          loop do
+            # The gateway enforces its queue policy per request. Only the outer
+            # turn deadline runs while the CLI is waiting for admission.
+            remaining = deadline - (waiting_since || Process.clock_gettime(Process::CLOCK_MONOTONIC))
+            raise Timeout::Error if remaining <= 0
+            # Do not arm two timers for the same deadline.
+            line = if !waiting_since && deadline < turn_deadline
+              Timeout.timeout(remaining, Timeout::Error) { output.gets }
+            else
+              output.gets
+            end
+            break unless line
             event = JSON.parse(line)
+            if gateway && event["type"] == "gateway_waiting"
+              waiting_since ||= Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            elsif waiting_since && %w[gateway_started gateway_error].include?(event["type"])
+              deadline += Process.clock_gettime(Process::CLOCK_MONOTONIC) - waiting_since
+              waiting_since = nil
+            end
             case event.fetch("type")
             when "session" then @conversation.update!(agent_session_id: event.fetch("id"))
             when "input_checkpoint"
@@ -119,6 +147,16 @@ module FreeBot
               interaction.acknowledge!(event.fetch("ids"))
             when "awaiting_user"
               result = PendingQuestion.new(event.slice("call_id", "question", "choices"))
+            when "gateway_waiting", "gateway_started"
+              kind = event.fetch("type")
+              text = I18n.t("free_bot.#{kind}", seconds: event["seconds"])
+              yield(:progress, {text: text, kind: kind, seconds: event["seconds"], model: event["model"]}) if block_given?
+            when "gateway_error"
+              code = event["code"]
+              code = "unavailable" unless %w[rate_limited quota_exceeded unpriced provider_error request_too_large].include?(code)
+              args = {seconds: event["seconds"]}
+              args[:quota] = event["quota"] if code == "quota_exceeded" && event["quota"]
+              raise AgentError.localized("gateway_#{code}", **args)
             when "delta" then yield(:delta, { text: event.fetch("text") }) if block_given?
             when "artifact" then on_artifact&.call(event)
             when "result" then result = event.fetch("text")
@@ -129,6 +167,8 @@ module FreeBot
               end
             end
           end
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          raise Timeout::Error if remaining <= 0 || !process.join(remaining)
           raise AgentError, I18n.t("free_bot.reply_failed") unless process.value.success? && (result.is_a?(String) || result.is_a?(PendingQuestion))
         end
       ensure
@@ -140,8 +180,10 @@ module FreeBot
         end
       end
       result
+    rescue TurnTimeout
+      raise AgentError.localized("turn_timed_out", seconds: turn_timeout)
     rescue Timeout::Error
-      raise AgentError, I18n.t("free_bot.the_agent_timed_out")
+      raise AgentError.localized("the_agent_timed_out", seconds: active_timeout)
     rescue JSON::ParserError, KeyError, SystemCallError => e
       raise AgentError, I18n.t("free_bot.cli_connection_error_error", error: e.class)
     end

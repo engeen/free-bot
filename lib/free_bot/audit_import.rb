@@ -11,6 +11,9 @@ module FreeBot
         when "request"
           attempts[event.fetch("id")] = {model: event["model"], endpoint: event["endpoint"], http_method: event["method"],
             started_at: event["time"], request_body: event["request"]}
+        when "gateway_denied"
+          attempts.delete(event.fetch("id"))
+          actions << event
         when "response"
           row = attempts.fetch(event.fetch("id"))
           row[:model] = event["model"] if event["model"]

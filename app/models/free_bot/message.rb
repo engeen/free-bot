@@ -8,6 +8,25 @@ module FreeBot
     has_many_attached :files
     has_many_attached :images
 
+    def failure_description
+      return failure["message"] if failure&.key?("message")
+      if failure&.key?("key")
+        return failure_label(failure["key"], **failure.fetch("args", {}).symbolize_keys)
+      end
+      denial = Array(actions).reverse.find { |action| action["kind"] == "gateway_denied" }
+      data = denial&.fetch("data", {}) || {}
+      if %w[rate_limited quota_exceeded request_too_large unpriced unavailable provider_error].include?(data["code"])
+        failure_label("gateway_#{data["code"]}", seconds: data["seconds"], quota: data["quota"])
+      end
+    end
+
+    private def failure_label(key, **args)
+      if key == "gateway_rate_limited" && args[:seconds].present?
+        return I18n.t("free_bot.rate_limit_history", seconds: args[:seconds])
+      end
+      AgentError.description(key, **args)
+    end
+
     def attach_model_file!(artifact)
       encoded = artifact.fetch("data")
       raise AgentError, I18n.t("free_bot.the_output_file_is_too_large") if encoded.bytesize > 28.megabytes

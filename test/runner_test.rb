@@ -17,7 +17,7 @@ class RunnerTest < Minitest::Test
   def setup
     @dir = Dir.mktmpdir
     @settings = FreeBot.config
-    @before = [@settings.data_root, @settings.executable, @settings.timeout]
+    @before = [@settings.data_root, @settings.executable, @settings.timeout, @settings.gateway_turn_timeout]
     @settings.data_root = @dir
     @settings.executable = File.join(@dir, "cli")
     @conversation = Conversation.new(SecureRandom.uuid)
@@ -25,7 +25,7 @@ class RunnerTest < Minitest::Test
   end
 
   def teardown
-    @settings.data_root, @settings.executable, @settings.timeout = @before
+    @settings.data_root, @settings.executable, @settings.timeout, @settings.gateway_turn_timeout = @before
     FileUtils.remove_entry(@dir)
   end
 
@@ -92,5 +92,112 @@ class RunnerTest < Minitest::Test
       assert_raises(FreeBot::AgentError) { @runner.synchronize { @runner.call("hello") } }
     end
     @runner.synchronize { assert true }
+  end
+end
+
+class RunnerTest
+  def test_quota_messages_distinguish_ledger_and_provider
+    quota = {"scope" => "project", "key" => "cost_usd_monthly", "used" => 0.78257769,
+      "limit" => 1, "requested" => 0.39662, "reset_at" => Time.utc(2027, 1, 1).to_i}
+    text = FreeBot::AgentError.localized("gateway_quota_exceeded", quota: quota).message
+    assert_includes text, "project’s monthly budget is $1.00"
+    assert_includes text, "$0.78257769"
+    assert_includes text, "$0.39662"
+    assert_includes text, "2027-01-01 00:00 UTC"
+    assert_includes FreeBot::AgentError.localized("gateway_quota_exceeded", quota: {"scope" => "provider"}).message, "provider reported"
+    assert_includes FreeBot::AgentError.localized("gateway_quota_exceeded").message, "Quota exhausted"
+  end
+
+  def test_gateway_events_propagate_wait_and_terminal_errors
+    cli(<<~'CODE')
+      STDIN.read
+      puts JSON.generate(type: "gateway_waiting", seconds: 3)
+      puts JSON.generate(type: "gateway_started")
+      puts JSON.generate(type: "gateway_error", code: "rate_limited", seconds: 42)
+    CODE
+    progress = []
+    error = assert_raises(FreeBot::AgentError) do
+      @runner.call("hello") { |_, data| progress << data }
+    end
+    assert_equal %w[gateway_waiting gateway_started], progress.map { |data| data[:kind] }
+    assert_equal 3, progress.first[:seconds]
+    assert_includes error.message, "42"
+  end
+
+  def test_multiple_queue_waits_pause_active_timeout_without_resetting_it
+    @settings.timeout = 1
+    @settings.gateway_turn_timeout = 5
+    @conversation.agent_settings = {"gateway" => {"queue" => {"max_wait_seconds" => 1}}}
+    cli(<<~'CODE')
+      $stdout.sync = true
+      3.times do
+        2.times do
+          puts JSON.generate(type: "gateway_waiting", seconds: 1)
+          sleep 0.36
+        end
+        puts JSON.generate(type: "gateway_started")
+      end
+      puts JSON.generate(type: "result", text: "done")
+    CODE
+    assert_equal "done", @runner.call("hello")
+  end
+
+  def test_gateway_wait_forever_still_has_a_turn_deadline
+    @settings.timeout = 1.2
+    @settings.gateway_turn_timeout = 1.8
+    @conversation.agent_settings = {"gateway" => {"queue" => {"mode" => "wait_forever"}}}
+    cli(<<~'CODE')
+      $stdout.sync = true
+      puts JSON.generate(type: "gateway_waiting", seconds: 60)
+      sleep 4
+      puts JSON.generate(type: "result", text: "late")
+    CODE
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(FreeBot::AgentError) { @runner.call("hello") }
+    assert_includes error.message, "timed out"
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 1.75
+  end
+
+  def test_turn_specific_timeouts_override_global_defaults
+    original = @settings.session_resolver
+    route = {"provider" => "openai-chat", "api_base" => "https://example.test"}
+    settings = route.merge("model" => "test", "connection" => "test", "system_prompt" => "")
+    runtime = {settings: settings, connections: {"test" => route}, timeout: 0.7, gateway_turn_timeout: 1.3}
+    @settings.session_resolver = ->(_) { runtime }
+    cli(<<~'CODE')
+      $stdout.sync = true
+      puts JSON.generate(type: "gateway_waiting", seconds: 10)
+      sleep 3
+      puts JSON.generate(type: "result", text: "late")
+    CODE
+    direct = assert_raises(FreeBot::AgentError) { @runner.call("hello") }
+    assert_equal "the_agent_timed_out", direct.failure["key"]
+    assert_equal 0.7, direct.failure.dig("args", "seconds")
+    settings["gateway"] = {"enabled" => true}
+    queued = assert_raises(FreeBot::AgentError) { @runner.call("hello") }
+    assert_equal "turn_timed_out", queued.failure["key"]
+    assert_equal 1.3, queued.failure.dig("args", "seconds")
+    runtime[:gateway_turn_timeout] = runtime[:timeout]
+    cli("sleep 3")
+    equal_limits = assert_raises(FreeBot::AgentError) { @runner.call("hello") }
+    assert_equal "turn_timed_out", equal_limits.failure["key"]
+  ensure
+    @settings.session_resolver = original
+  end
+
+  def test_active_time_accumulates_across_requests
+    @settings.timeout = 0.8
+    @settings.gateway_turn_timeout = 4
+    @conversation.agent_settings = {"gateway" => {"enabled" => true}}
+    cli(<<~'CODE')
+      $stdout.sync = true
+      sleep 0.45
+      puts JSON.generate(type: "gateway_waiting", seconds: 1)
+      sleep 0.2
+      puts JSON.generate(type: "gateway_started")
+      sleep 0.45
+      puts JSON.generate(type: "result", text: "late")
+    CODE
+    assert_raises(FreeBot::AgentError) { @runner.call("hello") }
   end
 end

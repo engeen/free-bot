@@ -17,6 +17,7 @@ module FreeBot
       migration_template "create_free_bot_tables.rb.tt", "db/migrate/create_free_bot_tables.rb"
       migration_template "add_free_bot_interactions.rb.tt", "db/migrate/add_free_bot_interactions.rb"
       migration_template "add_free_bot_audit.rb.tt", "db/migrate/add_free_bot_audit.rb"
+      migration_template "add_free_bot_failure.rb.tt", "db/migrate/add_free_bot_failure.rb"
       migration_template "add_free_bot_project.rb.tt", "db/migrate/add_free_bot_project.rb" if options[:project_class].present?
     end
   end
