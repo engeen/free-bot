@@ -1,5 +1,7 @@
 # FreeBot
 
+[Working demo](https://chat.pubbup.net) — Start a conversation with the bot in Free Chat and ask follow-up questions. Each user has a $2 daily usage limit.
+
 FreeBot is a Rails engine for building conversations backed by the [free-agent CLI](https://github.com/engeen/free-agent). It ties each conversation to one of your application's users, persists messages in Active Record, and resumes the agent's session on the next turn. Your application owns authentication, routes, controllers, and views. The engine exposes a Ruby API and a Server-Sent Events (SSE) encoder.
 
 ```ruby
